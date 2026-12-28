@@ -1,6 +1,6 @@
 # Redlands WiFi Project
 
-Map WiFi networks in Redlands, CA — https://patrickmroskam.github.io/redlands_wifi_project/
+Map WiFi networks in Redlands, CA — https://redlandswifiproject.com/
 
 - `index.html`, `bluetooth.html`, `flock.html`, `privacy.html`, `assets/` — the site
   (static, no build step). All three maps share `assets/map.js`; each page configures it
