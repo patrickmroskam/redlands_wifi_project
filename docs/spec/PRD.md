@@ -19,7 +19,7 @@ There are no accounts. The owner uploads raw WiGLE-format log files to a separat
 **private** inbox repository; a once-a-day job ingests them into a committed database,
 drops anything outside Redlands or already known, deletes the processed files from the
 inbox, and the site redeploys. Hosting is GitHub Pages (already enabled: `main` branch,
-repo root, https://patrickmroskam.github.io/redlands_wifi_project/).
+repo root, https://redlandswifiproject.com/).
 
 ## Requirements
 
@@ -160,7 +160,7 @@ correct that reading.*
 - ~~Bluetooth / BLE / cell records (WIFI only)~~ — **superseded 2026-09-20 by owner request: see R9.** Cell (GSM/LTE) records remain out of scope.
 - Updating an existing record when re-observed (signal trails, last-seen, RSSI heatmaps)
 - Search, filtering, or per-network detail pages — **except the per-kind map toggles, added post-v1 by owner request on 2026-09-21: see R10.**
-- Custom domain, CDN, or any hosting other than GitHub Pages
+- ~~Custom domain~~ — **done post-v1, 2026-12-28, at the owner's request**: the site is served at https://redlandswifiproject.com/. A CDN, or any hosting other than GitHub Pages, remains out of scope.
 - Removing rows from the database automatically on takedown (handled by a human via issue → PR)
 
 ## Known consideration (not a requirement)

@@ -20,7 +20,7 @@
 - Never auto-close a `launch-blocker` issue — route to the human digest.
 - Never close on an `obsolete` / `low-ROI` verdict without dev-team or human adjudication.
 - **This repo is PUBLIC.** Never commit secrets, `.env` files, API keys, or tokens. A leaked `.env` was purged on 2026-09-16; do not reintroduce one.
-- **GitHub Pages settings are fixed:** build_type `legacy`, source `main` branch, path `/` (site served from the repo root at https://patrickmroskam.github.io/redlands_wifi_project/). Do not change Pages settings or move the site out of the repo root without human sign-off — doing so would require a human step.
+- **GitHub Pages settings are fixed:** build_type `legacy`, source `main` branch, path `/` (site served from the repo root at https://redlandswifiproject.com/, custom domain set in the root `CNAME` file — never delete it). Do not change Pages settings or move the site out of the repo root without human sign-off — doing so would require a human step.
 - **The raw-log inbox is transient.** Never store fixtures, code, or the database there; the pipeline deletes what it processes. Never delete a file it could not parse. Since #30 the inbox is the PRIVATE repo `patrickmroskam/redlands_wifi_inbox`; this repo's `ingest/` is retired and kept empty.
 - **Everything outside ZIP 92373 / 92374 is dropped, never stored** in `data/networks.json`.
 - **Dedupe key is the BSSID (MAC).** An existing record is never overwritten by a re-observation.
@@ -57,7 +57,7 @@ map tiles need no key, and the removal-request channel is GitHub Issues (no emai
 - default_branch: main
 - base_branch: main
 - spec_path: docs/spec/PRD.md
-- site_url: https://patrickmroskam.github.io/redlands_wifi_project/
+- site_url: https://redlandswifiproject.com/
 - ingest_dir: the private repo `patrickmroskam/redlands_wifi_inbox` (checked out to `inbox/` by the ingest job; `ingest/` in this repo is retired)
 - inbox_repo: patrickmroskam/redlands_wifi_inbox   # private; key is INBOX_TOKEN in the `ingest` environment, which allows only `main`
 - database_path: data/networks.json

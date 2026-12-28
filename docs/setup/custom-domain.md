@@ -2,6 +2,11 @@
 
 **Slug:** `custom-domain` · **Issue:** [#17](https://github.com/patrickmroskam/redlands_wifi_project/issues/17) · **Who:** the owner (these steps need your Namecheap, Cloudflare and GitHub logins).
 
+> **Status 2026-12-28: Parts 1–3 are done, including "Enforce HTTPS".** The registration is already at Cloudflare too, so Part 5 is not needed.
+> The domain is verified on the owner's GitHub account. Keep the
+> `_github-pages-challenge-patrickmroskam` TXT record and the root `CNAME` file.
+> The rest of this page is the original runbook, kept for reference.
+
 ## Read this first — what we found on 2026-09-17
 
 - **The domain is registered at Namecheap, not Cloudflare.** A `whois` lookup shows

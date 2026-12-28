@@ -1,5 +1,8 @@
 # Close the domain-takeover window on redlandswifiproject.com
 
+> **Resolved 2026-12-28.** The domain is verified on the owner's GitHub account and claimed by this
+> repository, so nobody else can use it on GitHub Pages. Nothing below needs doing; it is kept as a record.
+
 **Slug:** `domain-takeover` · **Issue:** [#17](https://github.com/patrickmroskam/redlands_wifi_project/issues/17) · **Who:** the owner (needs your Namecheap and GitHub logins) · **Time:** about 5 minutes
 
 > This is the **security-only** half of [`custom-domain.md`](custom-domain.md), pulled out so it can be done on its own.
