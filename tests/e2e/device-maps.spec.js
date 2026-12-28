@@ -86,12 +86,18 @@ for (const info of PAGES) {
       await expect(page.locator('#stats')).toContainText('database unavailable');
     });
 
+    test('carries neither WiFi filter', async ({ page }) => {
+      await page.goto(info.url);
+      await expect(page.locator('#type-filters, #kind-filters')).toHaveCount(0);
+    });
+
     test('links to the other maps, the privacy policy and the source', async ({ page }) => {
       await page.goto(info.url);
       const footer = page.locator('footer');
       await expect(footer.getByRole('link', { name: 'Privacy policy & opt-out' })).toHaveAttribute('href', 'privacy.html');
       await expect(footer.getByRole('link', { name: 'Source' })).toHaveAttribute('href', /github\.com/);
       await expect(footer.getByRole('link', { name: 'WiFi map' })).toHaveAttribute('href', 'index.html');
+      await expect(footer.getByRole('link', { name: 'Outside Redlands' })).toHaveAttribute('href', 'elsewhere.html');
     });
   });
 }
@@ -164,7 +170,7 @@ test('the WiFi map still reads the WiFi database and keeps its own colours', asy
   await expect.poll(() => markerCount(page)).toBeGreaterThan(0);
   const kinds = await page.evaluate(() =>
     Array.from(new Set(window.__rwp.markers.map((m) => m.options.kind))).sort());
-  expect(kinds.every((k) => k === 'encrypted' || k === 'open')).toBe(true);
+  expect(kinds.every((k) => ['camera', 'encrypted', 'open'].includes(k))).toBe(true);
   await expect(page.locator('#stats')).toContainText('networks mapped');
 });
 

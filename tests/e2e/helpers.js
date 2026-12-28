@@ -15,6 +15,8 @@ const FIXTURE_EMPTY = path.join(__dirname, '..', 'fixtures', 'networks-empty.jso
 const FIXTURE_CATEGORIES = path.join(__dirname, '..', 'fixtures', 'networks-categories.json');
 const FIXTURE_KINDS = path.join(__dirname, '..', 'fixtures', 'networks-kinds.json');
 
+const NO_CAMERAS = { updated_at: null, count: 0, devices: [] };
+
 // Call this at the top of every spec file. These hooks are deliberately NOT registered at
 // this module's top level: Node caches a module after its first require, so top-level
 // test.beforeEach/afterEach here would run once and attach to whichever spec file happened
@@ -24,6 +26,9 @@ function installHooks() {
   test.beforeEach(async ({ page }) => {
     // Keep tests deterministic: never fetch map tiles (Leaflet is vendored under assets/).
     await page.route(/tile\.openstreetmap\.org/, (route) => route.abort());
+    // The home page overlays data/flock.json (R12); the real cameras would join every marker
+    // count. Start each test with none. A test that wants some routes its own, which wins.
+    await page.route('**/data/flock.json', (route) => route.fulfill({ json: NO_CAMERAS }));
     // Any Content-Security-Policy violation fails the test.
     page.cspViolations = [];
     page.on('console', (msg) => {

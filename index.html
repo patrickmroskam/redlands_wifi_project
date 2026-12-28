@@ -25,10 +25,16 @@
     <section class="panel" aria-labelledby="stats-heading">
       <h2 id="stats-heading" class="visually-hidden">Statistics</h2>
       <p id="stats" class="stats" aria-live="polite">&gt; loading database…</p>
-      <ul class="legend" aria-label="Map legend">
+      <ul id="legend" class="legend" aria-label="Map legend">
         <li><span class="swatch swatch-encrypted" aria-hidden="true"></span> encrypted (WEP / WPA)</li>
         <li><span class="swatch swatch-open" aria-hidden="true"></span> open</li>
+        <li><span class="swatch swatch-flock" aria-hidden="true"></span> Flock camera</li>
       </ul>
+      <!-- Type filter (R12). map.js fills it once there are markers, and it then takes the legend's
+           place: same colours and names, so the map stays as high on a phone screen as it was. -->
+      <fieldset id="type-filters" class="type-filters" hidden>
+        <legend class="visually-hidden">Filter the map</legend>
+      </fieldset>
     </section>
 
     <div id="error" class="error" role="alert" hidden></div>
@@ -78,6 +84,8 @@
       <a href="bluetooth.html">Bluetooth devices</a>
       <span aria-hidden="true">·</span>
       <a href="flock.html">Flock cameras</a>
+      <span aria-hidden="true">·</span>
+      <a href="elsewhere.html">Outside Redlands</a>
       <span aria-hidden="true">·</span>
       <a href="privacy.html">Privacy policy &amp; opt-out</a>
       <span aria-hidden="true">·</span>

@@ -77,6 +77,15 @@ const EXPECTED_CSP = {
     'base-uri': "'none'",
     'form-action': "'none'",
   },
+  '/elsewhere.html': {
+    'default-src': "'none'",
+    'script-src': "'self'",
+    'style-src': "'self'",
+    'img-src': "'self' data: https://tile.openstreetmap.org",
+    'connect-src': "'self'",
+    'base-uri': "'none'",
+    'form-action': "'none'",
+  },
   '/privacy.html': {
     'default-src': "'none'",
     'style-src': "'self'",

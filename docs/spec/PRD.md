@@ -64,7 +64,7 @@ upload form on the site, no login.
 A script that turns raw logs into the committed database and cleans up after itself.
 - R4.1 — WHEN the pipeline runs THE SYSTEM SHALL parse every candidate file in the inbox (R3.1) and produce one candidate record per data row.
 - R4.2 — IF a row's latitude/longitude is missing, non-numeric, or 0,0 THEN THE SYSTEM SHALL drop that row.
-- R4.3 — IF a row's coordinates fall outside the boundary polygons of ZIP codes 92373 and 92374 (stored in the repo as GeoJSON, sourced from US Census ZCTA data) THEN THE SYSTEM SHALL drop that row.
+- R4.3 — IF a row's coordinates fall outside the boundary polygons of ZIP codes 92373 and 92374 (stored in the repo as GeoJSON, sourced from US Census ZCTA data) THEN THE SYSTEM SHALL keep that row out of the Redlands databases. *(Amended 2026-12-28: it was dropped outright; see R11 for where it goes now.)*
 - R4.4 — IF a row's `Type` is not `WIFI` THEN THE SYSTEM SHALL drop that row.
 - R4.5 — IF a row's SSID ends with `_nomap` or `_optout` (case-insensitive) THEN THE SYSTEM SHALL drop that row.
 - R4.6 — IF a row's BSSID (MAC) already exists in the database THEN THE SYSTEM SHALL drop that row (the existing record wins; no update).
@@ -79,7 +79,7 @@ A script that turns raw logs into the committed database and cleans up after its
   the next run re-reads them, which is a no-op under the R4.6 BSSID dedupe. The other order
   would lose logs that were never published. Pinned by
   `test_the_database_is_published_even_when_the_inbox_push_fails`.*
-- R4.10 — IF a file cannot be parsed as WiGLE CSV THEN THE SYSTEM SHALL leave that file in place, report it by name, and exit non-zero after processing the other files.
+- R4.10 — IF a file cannot be parsed as WiGLE CSV THEN THE SYSTEM SHALL leave that file in place, report it by name, and exit non-zero after processing the other files. A `.gpx` file (the scanner's own waypoints) is not a log: it is left in place and named, but does not fail the run.
 - R4.11 — WHEN the pipeline finishes THE SYSTEM SHALL print a summary: files processed, rows read, dropped per reason (bad coords / outside area / not wifi / opt-out / duplicate), and rows added.
 - R4.12 — THE SYSTEM SHALL never write raw log contents, RSSI, altitude, or accuracy into the published database.
 
@@ -142,6 +142,23 @@ correct that reading.*
 - R10.4 — THE SYSTEM SHALL keep each kind's SSID patterns in one list, with a comment per pattern, and SHALL unit-test them against real SSID shapes, both hits and near-misses.
 - R10.5 — THE SYSTEM SHALL NOT change `data/*.json`, its published fields, or the ingest to support R10.
 
+### R11. Everywhere outside Redlands (post-v1)
+*Added 2026-12-28 by owner request: "The home page should still only show redlands but add a page that
+will map any other locations that come up now."*
+- R11.1 — THE SYSTEM SHALL serve `elsewhere.html`, a map of WiFi networks and Flock cameras heard outside ZIP codes 92373 / 92374, unfenced and opening on a view that fits everything on it.
+- R11.2 — WHERE a WiFi row falls outside the boundary THE SYSTEM SHALL publish it to `data/elsewhere.json`, and WHERE it also matches a Flock rule, to `data/flock-elsewhere.json`. It SHALL NOT write it to any Redlands database.
+- R11.3 — THE SYSTEM SHALL drop a Bluetooth row outside the boundary unless it matches a Flock rule.
+- R11.4 — THE SYSTEM SHALL NOT add to an outside database an address already in its Redlands counterpart.
+- R11.5 — THE SYSTEM SHALL apply the opt-out, removal denylist, dedupe and field rules (R4, R9) unchanged.
+
+### R12. Type filter and Flock overlay (post-v1)
+*Added 2026-12-28 by owner request: filter by open or encrypted networks, show Flock cameras on the
+map, and filter for those specifically.*
+- R12.1 — THE SYSTEM SHALL plot the matching Flock camera database over the networks on the home page and on `elsewhere.html`, without counting cameras as networks.
+- R12.2 — THE SYSTEM SHALL offer one choice of All, Encrypted, Open or Flock cameras, All by default, with a marker count on each of the last three.
+- R12.3 — THE SYSTEM SHALL apply this filter together with the kind toggles (R10.3). Kind toggles SHALL NOT hide cameras.
+- R12.4 — IF the camera database cannot be loaded THEN THE SYSTEM SHALL say so and still show the networks.
+
 ## Release Criteria (v1 Definition of Done)
 - [x] R1 — one page, HTML/CSS banner, retro theme, responsive, privacy link
 - [x] R2 — map shows every network from the database, fenced to 92373/92374, popups + legend + stats
@@ -156,10 +173,10 @@ correct that reading.*
 
 ## Out of Scope (v1)
 - User accounts, login, or a web upload form
-- Any area outside ZIP codes 92373 and 92374
+- ~~Any area outside ZIP codes 92373 and 92374~~ — **superseded 2026-12-28 by owner request: see R11.** The home page stays Redlands-only.
 - ~~Bluetooth / BLE / cell records (WIFI only)~~ — **superseded 2026-09-20 by owner request: see R9.** Cell (GSM/LTE) records remain out of scope.
 - Updating an existing record when re-observed (signal trails, last-seen, RSSI heatmaps)
-- Search, filtering, or per-network detail pages — **except the per-kind map toggles, added post-v1 by owner request on 2026-09-21: see R10.**
+- Search, filtering, or per-network detail pages — **except the per-kind map toggles, added post-v1 by owner request on 2026-09-21: see R10; and the type filter, 2026-12-28: see R12.**
 - ~~Custom domain~~ — **done post-v1, 2026-12-28, at the owner's request**: the site is served at https://redlandswifiproject.com/. A CDN, or any hosting other than GitHub Pages, remains out of scope.
 - Removing rows from the database automatically on takedown (handled by a human via issue → PR)
 

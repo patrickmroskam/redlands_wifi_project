@@ -32,9 +32,11 @@ set -uo pipefail
 DB=data/networks.json
 BLE_DB=data/bluetooth.json
 FLOCK_DB=data/flock.json
+ELSEWHERE_DB=data/elsewhere.json
+FLOCK_ELSEWHERE_DB=data/flock-elsewhere.json
 # Every database the pipeline writes. A database missing from this list would be written
 # by the ingest and then silently left behind, dirtying the next run's tree.
-DBS=("$DB" "$BLE_DB" "$FLOCK_DB")
+DBS=("$DB" "$BLE_DB" "$FLOCK_DB" "$ELSEWHERE_DB" "$FLOCK_ELSEWHERE_DB")
 INBOX=${INBOX_DIR:-ingest}
 
 BOT_NAME="github-actions[bot]"
@@ -140,6 +142,8 @@ after=$(jq '.networks | length' "$DB") || { echo "::error::cannot read $DB"; exi
 added=$((after - before))
 ble_added=$(( $(count_in "$BLE_DB" .devices) - $(count_in "HEAD:$BLE_DB" .devices) ))
 flock_added=$(( $(count_in "$FLOCK_DB" .devices) - $(count_in "HEAD:$FLOCK_DB" .devices) ))
+elsewhere_added=$(( $(count_in "$ELSEWHERE_DB" .networks) - $(count_in "HEAD:$ELSEWHERE_DB" .networks) ))
+flock_elsewhere_added=$(( $(count_in "$FLOCK_ELSEWHERE_DB" .devices) - $(count_in "HEAD:$FLOCK_ELSEWHERE_DB" .devices) ))
 
 # Only the databases — and, when the inbox is this repo, the deletions of tracked logs.
 # A database with no records yet may not exist on disk; `git add` on a missing path is
@@ -156,7 +160,8 @@ fi
 if [ -n "$(git diff --cached --name-only)" ]; then
   git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" \
       commit --quiet -m "ingest: +$added networks, $processed files processed" \
-             -m "+$ble_added bluetooth devices, +$flock_added flock cameras" || exit 2
+             -m "+$ble_added bluetooth devices, +$flock_added flock cameras" \
+             -m "outside Redlands: +$elsewhere_added networks, +$flock_elsewhere_added flock cameras" || exit 2
 
   branch=$(git branch --show-current)
   if [ -z "$branch" ]; then

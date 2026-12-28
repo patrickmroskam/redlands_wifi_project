@@ -56,9 +56,13 @@ class PipelineCase(unittest.TestCase):
         self.flock_rules = os.path.join(self.tmp, "flock-rules.json")
         self.write_flock_rules()
         # The repo commits both files, so the site never fetches a missing database.
-        for path in (self.ble_db, self.flock_db):
+        self.elsewhere_db = os.path.join(self.tmp, "elsewhere.json")
+        self.flock_elsewhere_db = os.path.join(self.tmp, "flock-elsewhere.json")
+        for path, key in ((self.ble_db, "devices"), (self.flock_db, "devices"),
+                          (self.elsewhere_db, "networks"),
+                          (self.flock_elsewhere_db, "devices")):
             with open(path, "w", encoding="utf-8") as fh:
-                json.dump({"updated_at": None, "count": 0, "devices": []}, fh)
+                json.dump({"updated_at": None, "count": 0, key: []}, fh)
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -93,7 +97,8 @@ class PipelineCase(unittest.TestCase):
     def snapshot_dbs(self):
         """The exact bytes of every database, to prove a failed run changed none of them."""
         out = {}
-        for path in (self.db, self.ble_db, self.flock_db):
+        for path in (self.db, self.ble_db, self.flock_db, self.elsewhere_db,
+                     self.flock_elsewhere_db):
             with open(path, encoding="utf-8") as fh:
                 out[path] = fh.read()
         return out
@@ -112,11 +117,21 @@ class PipelineCase(unittest.TestCase):
         with open(self.flock_db, encoding="utf-8") as fh:
             return json.load(fh)
 
+    def read_elsewhere(self):
+        with open(self.elsewhere_db, encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def read_flock_elsewhere(self):
+        with open(self.flock_elsewhere_db, encoding="utf-8") as fh:
+            return json.load(fh)
+
     def run_pipeline(self, *extra, boundary=BOUNDARY):
         out = io.StringIO()
         argv = ["--ingest-dir", self.inbox, "--db", self.db, "--boundary", boundary,
                 "--denylist", self.denylist, "--ble-db", self.ble_db,
-                "--flock-db", self.flock_db, "--flock-rules", self.flock_rules, *extra]
+                "--flock-db", self.flock_db, "--flock-rules", self.flock_rules,
+                "--elsewhere-db", self.elsewhere_db,
+                "--flock-elsewhere-db", self.flock_elsewhere_db, *extra]
         with redirect_stdout(out):
             code = ingest.main(argv)
         return code, out.getvalue()
@@ -147,8 +162,8 @@ class HappyPath(PipelineCase):
         })
         self.assertEqual(db["networks"][1]["auth"], "[OPEN]")
         self.assertEqual(self.inbox_files(), [])
-        self.assertIn("rows added:        2", out)
-        self.assertIn("outside area:    1", out)
+        self.assertIn("  networks:        2", out)
+        self.assertIn("  elsewhere:       1", out)
 
     def test_never_stores_rssi_altitude_accuracy_or_type(self):
         self.put("a.log", HEADER + row("11:11:11:11:11:11"))
@@ -214,8 +229,10 @@ class DropReasons(PipelineCase):
         self.assertIn("bad coords:      6", out)
 
     def test_outside_area(self):
-        out = self.assert_dropped(row("02:00:00:00:00:01", lat=OUT_OF_TOWN[0], lon=OUT_OF_TOWN[1]),
-                                  "outside_area")
+        # Bluetooth is mapped in Redlands only; an out-of-area WiFi row goes elsewhere (R11).
+        out = self.assert_dropped(row("c2:00:00:00:00:01", auth="[BLE]", typ="BLE",
+                                      lat=OUT_OF_TOWN[0], lon=OUT_OF_TOWN[1]), "outside_area")
+        self.assertEqual(self.read_elsewhere()["count"], 0)
         self.assertIn("outside area:    1", out)
 
     def test_not_wifi(self):
@@ -292,7 +309,7 @@ class DropReasons(PipelineCase):
         nets = self.read_db()["networks"]
         self.assertEqual([n["ssid"] for n in nets], ['"quoted start', 'end quote"'])
         self.assertIn("opt-out:         1", out)
-        self.assertIn("outside area:    1", out)
+        self.assertIn("elsewhere:       1", out)
 
     def test_quoted_ssid_with_commas_is_unquoted(self):
         self.put("a.log", HEADER + row("12:00:00:00:00:01", ssid='"a, b ""c"", d"')
@@ -759,7 +776,9 @@ class RemoveNetwork(PipelineCase):
 
     def db_paths(self):
         """Every database the ingest publishes to, keyed as ingest.RECORD_KEY keys them."""
-        return {"networks": self.db, "bluetooth": self.ble_db, ingest.FLOCK: self.flock_db}
+        return {"networks": self.db, "bluetooth": self.ble_db, ingest.FLOCK: self.flock_db,
+                ingest.ELSEWHERE: self.elsewhere_db,
+                ingest.FLOCK_ELSEWHERE: self.flock_elsewhere_db}
 
     def write_dataset(self, dataset, records):
         """Seed one dataset's database directly, whatever JSON key it uses."""
@@ -776,7 +795,9 @@ class RemoveNetwork(PipelineCase):
         out = io.StringIO()
         with redirect_stdout(out):
             code = remove_network.main([*args, "--db", self.db, "--denylist", self.denylist,
-                                        "--ble-db", self.ble_db, "--flock-db", self.flock_db])
+                                        "--ble-db", self.ble_db, "--flock-db", self.flock_db,
+                                        "--elsewhere-db", self.elsewhere_db,
+                                        "--flock-elsewhere-db", self.flock_elsewhere_db])
         return code, out.getvalue()
 
     def read_denylist(self):
@@ -785,7 +806,7 @@ class RemoveNetwork(PipelineCase):
 
     def snapshot(self):
         result = []
-        for path in (self.db, self.ble_db, self.flock_db, self.denylist):
+        for path in (*self.db_paths().values(), self.denylist):
             with open(path, "rb") as fh:
                 result.append(fh.read())
         return result
@@ -952,7 +973,8 @@ class RemoveNetwork(PipelineCase):
         """The silent half of #59: check_data() scans every dataset in RECORD_KEY and
         treats a leftover as fatal, so remove_network must delete from all of them.
         Adding a dataset to the pipeline without teaching this tool fails here."""
-        args = argparse.Namespace(db="a.json", ble_db="b.json", flock_db="c.json")
+        args = argparse.Namespace(db="a.json", ble_db="b.json", flock_db="c.json",
+                                  elsewhere_db="d.json", flock_elsewhere_db="e.json")
         self.assertEqual(set(remove_network.db_paths_from_args(args)),
                          set(ingest.RECORD_KEY))
         self.assertEqual(set(self.db_paths()), set(ingest.RECORD_KEY))
@@ -982,7 +1004,9 @@ class CommittedDatabase(unittest.TestCase):
         # Every published database, not just the map: a leftover in any of them is the
         # half-done removal check_data() refuses to run on (#59).
         for dataset, name in (("networks", "networks.json"), ("bluetooth", "bluetooth.json"),
-                              (ingest.FLOCK, "flock.json")):
+                              (ingest.FLOCK, "flock.json"),
+                              (ingest.ELSEWHERE, "elsewhere.json"),
+                              (ingest.FLOCK_ELSEWHERE, "flock-elsewhere.json")):
             with self.subTest(dataset=dataset):
                 path = os.path.join(REPO, "data", name)
                 key = ingest.RECORD_KEY[dataset]
@@ -1679,7 +1703,9 @@ class CommittedDataFiles(unittest.TestCase):
     """The files the site actually serves must stay loadable by the pipeline."""
 
     def test_committed_bluetooth_and_flock_databases_are_valid(self):
-        for name, key in (("bluetooth.json", "devices"), ("flock.json", "devices")):
+        for name, key in (("bluetooth.json", "devices"), ("flock.json", "devices"),
+                          ("elsewhere.json", "networks"),
+                          ("flock-elsewhere.json", "devices")):
             path = os.path.join(REPO, "data", name)
             with self.subTest(name=name):
                 db = ingest.load_db(path, key)
@@ -1688,6 +1714,96 @@ class CommittedDataFiles(unittest.TestCase):
     def test_committed_flock_rules_load(self):
         rules = ingest.load_flock_rules(os.path.join(REPO, "data", "flock-rules.json"))
         self.assertIsInstance(rules, ingest.FlockRules)
+
+
+class OutsideRedlands(PipelineCase):
+    """R11: what is heard outside the fence is published, but never to a Redlands file."""
+
+    AWAY = {"lat": OUT_OF_TOWN[0], "lon": OUT_OF_TOWN[1]}
+
+    def ids(self, db):
+        return [r["bssid"] for r in db.get("networks", db.get("devices"))]
+
+    def test_out_of_area_wifi_goes_to_its_own_database_only(self):
+        self.put("a.log", HEADER + row("a2:00:00:00:00:01", ssid="Away", **self.AWAY)
+                 + row("a2:00:00:00:00:02", ssid="Home"))
+        code, out = self.run_pipeline()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.ids(self.read_db()), ["a2:00:00:00:00:02"])
+        away = self.read_elsewhere()
+        self.assertEqual(away["networks"], [
+            {"bssid": "a2:00:00:00:00:01", "ssid": "Away", "auth": "[WPA2_PSK]", "channel": 6,
+             "first_seen": "2025-03-21 23:08:20", "lat": 34.0522, "lon": -118.2437}])
+        self.assertEqual(away["count"], 1)
+        self.assertIn("elsewhere:       1", out)
+        self.assertIn("outside area:    0", out)
+
+    def test_the_redlands_record_wins_in_either_order(self):
+        away, home = row("a2:00:00:00:00:03", **self.AWAY), row("a2:00:00:00:00:03")
+        for text in (away + home, home + away):
+            with self.subTest(text=text):
+                self.setUp()
+                self.put("a.log", HEADER + text)
+                _, out = self.run_pipeline()
+                self.assertEqual(self.ids(self.read_db()), ["a2:00:00:00:00:03"])
+                self.assertEqual(self.read_elsewhere()["count"], 0)
+                self.assertIn("duplicate:       1", out)
+
+    def test_an_address_already_on_the_redlands_map_is_not_added_elsewhere(self):
+        self.put("a.log", HEADER + row("a2:00:00:00:00:04"))
+        self.run_pipeline()
+        self.put("b.log", HEADER + row("a2:00:00:00:00:04", **self.AWAY))
+        _, out = self.run_pipeline()
+        self.assertEqual(self.read_elsewhere()["count"], 0)
+        self.assertIn("in database:   1", out)
+
+    def test_repeats_elsewhere_are_never_added_twice(self):
+        for name in ("a.log", "b.log"):
+            self.put(name, HEADER + row("a2:00:00:00:00:05", **self.AWAY))
+        self.run_pipeline()
+        self.put("c.log", HEADER + row("A2-00-00-00-00-05", **self.AWAY))
+        self.run_pipeline()
+        self.assertEqual(self.ids(self.read_elsewhere()), ["a2:00:00:00:00:05"])
+
+    def test_opt_out_and_denylist_apply_elsewhere(self):
+        self.write_denylist([{"bssid": "a2:00:00:00:00:06", "date": "2026-12-28", "issue": 1}])
+        self.put("a.log", HEADER + row("a2:00:00:00:00:06", **self.AWAY)
+                 + row("a2:00:00:00:00:07", ssid="Cafe", **self.AWAY)
+                 + row("a2:00:00:00:00:07", ssid="Cafe_nomap", **self.AWAY))
+        self.run_pipeline()
+        self.assertEqual(self.read_elsewhere()["count"], 0)
+
+    def test_cameras_elsewhere_get_their_own_database(self):
+        self.write_flock_rules(oui_prefixes=["a4:da:22:00:00:01", "c1:00:00:00:00:01"])
+        self.put("a.log", HEADER + row("a4:da:22:00:00:01", ssid="", **self.AWAY)
+                 + ble_row(STATIC_RANDOM, **self.AWAY)
+                 + ble_row("c1:00:00:00:00:02", **self.AWAY))
+        _, out = self.run_pipeline()
+        self.assertEqual(self.read_flock()["count"], 0)
+        self.assertEqual(self.read_ble()["count"], 0)
+        cameras = self.read_flock_elsewhere()["devices"]
+        self.assertEqual([c["bssid"] for c in cameras], ["a4:da:22:00:00:01", STATIC_RANDOM])
+        self.assertEqual(cameras[1]["matched_by"], "oui:" + STATIC_RANDOM)
+        self.assertNotIn("auth", cameras[1])
+        self.assertEqual(self.ids(self.read_elsewhere()), ["a4:da:22:00:00:01"])
+        self.assertIn("outside area:    1", out)
+
+    def test_a_nonsense_fix_is_bad_coords_not_somewhere_else(self):
+        fixes = [("91", "-117.18"), ("34.05", "181"), ("0", "-117.18"), ("34.05", "0.0")]
+        self.put("a.log", HEADER + "".join(
+            row("a2:00:00:00:01:0{}".format(i), lat=lat, lon=lon)
+            for i, (lat, lon) in enumerate(fixes)))
+        _, out = self.run_pipeline()
+        self.assertEqual(self.read_elsewhere()["count"], 0)
+        self.assertIn("bad coords:      4", out)
+
+    def test_gpx_waypoints_are_skipped_and_do_not_fail_the_run(self):
+        self.put("wardrive_poi_0.gpx", '<?xml version="1.0"?>\n<gpx version="1.1">\n')
+        self.put("a.log", HEADER + row("a2:00:00:00:00:08"))
+        code, out = self.run_pipeline()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.inbox_files(), ["wardrive_poi_0.gpx"])
+        self.assertIn("skipped 1 GPX file(s)", out)
 
 
 class UndecodableBytes(PipelineCase):

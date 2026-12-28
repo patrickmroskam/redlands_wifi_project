@@ -5,7 +5,7 @@ const { installHooks, FIXTURE_CATEGORIES, useFixture, expectMarkers } = require(
 installHooks();
 
 // Responsive QA (R1.4, #7): both pages at phone, tablet, and desktop widths.
-for (const pagePath of ['/index.html', '/privacy.html']) {
+for (const pagePath of ['/index.html', '/elsewhere.html', '/privacy.html']) {
   for (const width of [320, 360, 768, 1280]) {
     test(`no horizontal overflow at ${width} px on ${pagePath} (R1.4)`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 740 });

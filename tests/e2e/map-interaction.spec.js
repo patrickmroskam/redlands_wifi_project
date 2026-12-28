@@ -224,6 +224,8 @@ async function panSamplesWhileDragging(page) {
   const box = await page.locator('#map').boundingBox();
   const x = box.x + box.width / 2;
   const y = box.y + box.height - 60; // below the popup, clear of the zoom and attribution controls
+  // A grab below the fold never reaches the map, and the pan it should have stopped just runs on.
+  expect(y, 'the grab point must be on screen').toBeLessThan(page.viewportSize().height);
   await page.mouse.move(x, y);
   await page.mouse.down();
   const samples = [];
@@ -250,6 +252,7 @@ test('grabbing the map during a popup pan never starts a pan of its own (#29)', 
   await page.goto('/index.html');
   await expectMarkers(page, 5);
   const fence = await page.evaluate(() => window.__rwp.fence().toBBoxString());
+  await page.locator('#map').evaluate((el) => el.scrollIntoView({ block: 'end', behavior: 'instant' }));
 
   for (let i = 0; i < 5; i++) {
     // Centring on a fence corner leaves the marker off-centre, so its popup has to auto-pan.

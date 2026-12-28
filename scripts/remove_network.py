@@ -2,7 +2,7 @@
 """Remove networks from the map for good (a removal request, PRD R6.5).
 
 Deletes every record with the given BSSID(s) from *every* database the ingest
-publishes to — data/networks.json, data/bluetooth.json and data/flock.json — and adds
+publishes to — networks, bluetooth, flock, elsewhere and flock-elsewhere — and adds
 the canonical BSSID(s) to data/removed.json, so the ingest never adds them again.
 Commit the changed files together in one PR. See docs/removals.md.
 
@@ -11,6 +11,7 @@ Python 3 standard library only.
 Usage:
   python3 scripts/remove_network.py --issue N BSSID [BSSID ...]
                                     [--db FILE] [--ble-db FILE] [--flock-db FILE]
+                                    [--elsewhere-db FILE] [--flock-elsewhere-db FILE]
                                     [--denylist FILE]
 
 Exit codes: 0 ok; 2 error (nothing written, or a reported partial write).
@@ -59,7 +60,9 @@ def db_paths_from_args(args):
     still present in *any* of them as fatal, so a database this tool skips is one a
     removal silently leaves published and that wedges every later ingest run.
     """
-    return {"networks": args.db, "bluetooth": args.ble_db, ingest.FLOCK: args.flock_db}
+    return {"networks": args.db, "bluetooth": args.ble_db, ingest.FLOCK: args.flock_db,
+            ingest.ELSEWHERE: args.elsewhere_db,
+            ingest.FLOCK_ELSEWHERE: args.flock_elsewhere_db}
 
 
 def save_denylist(path, entries):
@@ -171,6 +174,10 @@ def main(argv=None):
                         help="the Bluetooth database (data/bluetooth.json)")
     parser.add_argument("--flock-db", default=ingest.DEFAULT_FLOCK_DB,
                         help="the Flock database (data/flock.json)")
+    parser.add_argument("--elsewhere-db", default=ingest.DEFAULT_ELSEWHERE_DB,
+                        help="WiFi networks outside Redlands (data/elsewhere.json)")
+    parser.add_argument("--flock-elsewhere-db", default=ingest.DEFAULT_FLOCK_ELSEWHERE_DB,
+                        help="Flock cameras outside Redlands (data/flock-elsewhere.json)")
     parser.add_argument("--denylist", default=ingest.DEFAULT_DENYLIST)
     args = parser.parse_args(argv)
     db_paths = db_paths_from_args(args)
