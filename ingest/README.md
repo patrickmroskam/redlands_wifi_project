@@ -14,11 +14,12 @@ The easy way: open
 the page, and click **Commit changes**. Pushing with git works too.
 
 Once a day (or when the "Ingest wardrive logs" workflow is run manually from the Actions
-tab) the pipeline reads every file there, keeps only networks inside ZIP codes
-92373 / 92374 that aren't already in the database, adds them to `data/networks.json`
-here, and **deletes the processed files from the private inbox**.
+tab) the pipeline reads every file there, skips networks that are already in the
+database, adds the ones inside ZIP codes 92373 / 92374 to `data/networks.json` and the ones
+anywhere else to `data/elsewhere.json`, and **deletes the processed files from the private inbox**.
 
-Files that can't be parsed are left in the inbox, named in the run's summary, and the run
+`.gpx` files are skipped and left there. Other files that can't be parsed are left in the
+inbox, named in the run's summary, and the run
 is marked failed (red) in the Actions tab so you notice.
 
 ## Why this folder still exists

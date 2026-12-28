@@ -2,8 +2,9 @@
 
 Files the site and the ingest read. All are committed; none is ever placed in `ingest/`.
 
-The pipeline writes three databases — `networks.json` (WiFi), `bluetooth.json` and
-`flock.json` — and each is read by its own page. They share the same fence, the same
+The pipeline writes three Redlands databases — `networks.json` (WiFi), `bluetooth.json` and
+`flock.json` — and two for everywhere else, `elsewhere.json` and `flock-elsewhere.json`.
+The Redlands three share one fence. All five share the same
 opt-out, the same removal denylist, and the same rule that a BSSID is never stored twice
 in one database.
 
@@ -68,6 +69,13 @@ Part B, 1.3.2):
 A public address whose first octet happens to begin `0b00` or `0b01` is dropped with
 them. That is deliberate: the cost of being wrong that way is a missing marker, and the
 cost of being wrong the other way is a published person.
+
+## `elsewhere.json` and `flock-elsewhere.json` — outside Redlands
+
+WiFi networks and Flock cameras heard outside ZIP 92373 / 92374, shown only on
+`elsewhere.html`. They have the same shape as `networks.json` and `flock.json`. An address
+already in the Redlands file is not added to its outside counterpart. Bluetooth from
+outside is dropped, and so is a position that is off the globe or has one axis at zero.
 
 ## `flock.json` and `flock-rules.json` — Flock cameras
 
@@ -208,9 +216,9 @@ never adds them again, under any name. Each entry has exactly `bssid` (canonical
 lower-case form), `date` (`YYYY-MM-DD`), and `issue` (the request's issue number).
 Nothing else is stored. Change it only with `scripts/remove_network.py`, in the same
 commit that deletes the record from every database that held it (`networks.json`,
-`bluetooth.json` and `flock.json` — one device can be in more than one). A missing or
+`bluetooth.json`, `flock.json` and the two outside files — one device can be in more than one). A missing or
 malformed file stops the ingest, and so does a listed BSSID still present in any of
-those three. The procedure is in [docs/removals.md](../docs/removals.md).
+those files. The procedure is in [docs/removals.md](../docs/removals.md).
 
 ## `redlands-boundary.geojson` — the fence
 
@@ -224,4 +232,4 @@ https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/tigerWMS_Census202
 ```
 
 US Census data is in the public domain. The site uses this file to draw the
-outline and fence the map. The ingest pipeline uses it to drop out-of-area rows.
+outline and fence the map. The ingest pipeline uses it to decide which rows are Redlands.

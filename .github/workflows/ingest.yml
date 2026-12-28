@@ -77,7 +77,7 @@ jobs:
       # The private inbox holds the owner's raw logs. It is checked out inside the
       # workspace because actions/checkout requires that. What keeps those logs out of
       # this public repo is that publish_ingest.sh stages an explicit allowlist (the
-      # three data/*.json paths) and never `git add`s the inbox when it is its own repo.
+      # published data/*.json paths) and never `git add`s the inbox when it is its own repo.
       # `/inbox/` in .gitignore is a second line of defence, not the control; the test
       # `test_the_workflow_inbox_path_is_gitignored` keeps the two in step.
       - name: Check out the private inbox

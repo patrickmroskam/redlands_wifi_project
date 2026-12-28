@@ -105,7 +105,8 @@ Without `data:`, panning quickly logs CSP violations.
 ## Data exposure
 
 - `data/networks.json` holds only `bssid`, `ssid`, `auth`, `channel`,
-  `first_seen`, `lat`, and `lon` for networks inside ZIP 92373/92374. It never
+  `first_seen`, `lat`, and `lon` for networks inside ZIP 92373/92374, and `data/elsewhere.json` the same
+  fields for networks outside it (PRD R11). Neither ever
   holds RSSI, altitude, accuracy, or raw log lines (PRD R4.12).
 - **Raw logs were public; new ones are not (F9, resolved 2026-09-20, #30).** Raw
   scan files include out-of-area rows, RSSI, and the timestamped drive path. The

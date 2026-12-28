@@ -2,17 +2,21 @@
 """Ingest raw WiGLE CSV wardrive logs into the published databases.
 
 Reads every candidate file in the directory given by --ingest-dir (default
-ingest/) and routes each row to one of three databases by its Type column:
+ingest/) and routes each row by its Type column and by where it was heard:
 
-  WIFI -> data/networks.json    every WiFi network (the main map)
-  BLE  -> data/bluetooth.json   Bluetooth devices with a *stable* address
-  any  -> data/flock.json       rows matching data/flock-rules.json, additionally
+  inside the Redlands ZIP polygons (92373 / 92374)
+    WIFI -> data/networks.json         every WiFi network (the main map)
+    BLE  -> data/bluetooth.json        Bluetooth devices with a *stable* address
+    any  -> data/flock.json            rows matching data/flock-rules.json, additionally
+  anywhere else (R11)
+    WIFI -> data/elsewhere.json        WiFi networks outside Redlands
+    any  -> data/flock-elsewhere.json  rows matching data/flock-rules.json, additionally
+    BLE  -> dropped as `outside area`, unless a Flock rule matches it
 
-Every database applies the same filters: inside the Redlands ZIP polygons
-(92373 / 92374), not opted out (`_nomap` / `_optout`), not on the removal
+Every database applies the same filters: not opted out (`_nomap` / `_optout`), not on the removal
 denylist (data/removed.json), and not already known (by BSSID, per database).
 Rows of any other type (GSM/LTE cell towers) are dropped. Processed files are
-deleted; files that cannot be parsed are left in place, reported by name, and
+deleted; GPX files (the scanner's own waypoints, not a log) are skipped; files that cannot be parsed are left in place, reported by name, and
 make the script exit 1. In CI scripts/publish_ingest.sh passes $INBOX_DIR as
 --ingest-dir: a checkout of the private inbox repo, which is where raw logs live
 since issue #30. This script never reads $INBOX_DIR itself.
@@ -23,7 +27,8 @@ Python 3 standard library only.
 Usage:
   python3 scripts/ingest.py [--dry-run] [--ingest-dir DIR] [--db FILE] [--boundary FILE]
                             [--denylist FILE] [--ble-db FILE] [--flock-db FILE]
-                            [--flock-rules FILE]
+                            [--flock-rules FILE] [--elsewhere-db FILE]
+                            [--flock-elsewhere-db FILE]
 
 Exit codes: 0 ok; 1 some files could not be parsed (left in place) or could not
 be deleted; 2 fatal (nothing written or deleted).
@@ -42,12 +47,18 @@ DEFAULT_INGEST_DIR = os.path.join(REPO_ROOT, "ingest")
 DEFAULT_DB = os.path.join(REPO_ROOT, "data", "networks.json")
 DEFAULT_BLE_DB = os.path.join(REPO_ROOT, "data", "bluetooth.json")
 DEFAULT_FLOCK_DB = os.path.join(REPO_ROOT, "data", "flock.json")
+DEFAULT_ELSEWHERE_DB = os.path.join(REPO_ROOT, "data", "elsewhere.json")
+DEFAULT_FLOCK_ELSEWHERE_DB = os.path.join(REPO_ROOT, "data", "flock-elsewhere.json")
 DEFAULT_FLOCK_RULES = os.path.join(REPO_ROOT, "data", "flock-rules.json")
 DEFAULT_BOUNDARY = os.path.join(REPO_ROOT, "data", "redlands-boundary.geojson")
 DEFAULT_DENYLIST = os.path.join(REPO_ROOT, "data", "removed.json")
 
 # Files in the inbox that are never logs.
 NON_CANDIDATES = {"README.md", ".gitkeep"}
+# The Marauder writes its waypoints to wardrive_poi_N.gpx beside the CSV log. That is not
+# a log and never will be, so it is skipped by name: treated as an unparseable log it is
+# kept forever (R4.10) and fails every nightly run after it.
+SKIPPED_SUFFIXES = (".gpx",)
 REQUIRED_COLUMNS = ("MAC", "SSID", "AuthMode", "FirstSeen", "Channel",
                     "CurrentLatitude", "CurrentLongitude", "Type")
 OPT_OUT_SUFFIXES = ("_nomap", "_optout")
@@ -70,8 +81,16 @@ MIN_KNOWN_DIGITS = 6
 # `flock` is additive: a matching row is published to its own database *as well as*
 # the one its Type selects, so the main map never changes meaning when a rule is added.
 FLOCK = "flock"
+# Outside the fence (R11): the same two ideas, in databases of their own, so the Redlands
+# files never hold an out-of-area record and the home page needs no filter to stay local.
+ELSEWHERE = "elsewhere"
+FLOCK_ELSEWHERE = "flock_elsewhere"
+# Each out-of-area database and the Redlands one it mirrors. An address already on the
+# Redlands map is not added again to its counterpart.
+HOME_OF = {ELSEWHERE: "networks", FLOCK_ELSEWHERE: FLOCK}
 # The JSON key holding the records, per database.
-RECORD_KEY = {"networks": "networks", "bluetooth": "devices", FLOCK: "devices"}
+RECORD_KEY = {"networks": "networks", "bluetooth": "devices", FLOCK: "devices",
+              ELSEWHERE: "networks", FLOCK_ELSEWHERE: "devices"}
 
 # Drop reasons, in the order they are checked, with their summary labels.
 REASONS = (
@@ -111,7 +130,7 @@ class FatalError(Exception):
     """Configuration or I/O problem: stop before changing anything.
 
     `written` names the databases already replaced on disk when the error was raised.
-    It is empty for all but one error: a run publishes to three databases and swaps them
+    It is empty for all but one error: a run publishes to several databases and swaps them
     in one at a time, so a failure part-way through that is the only path on which a
     fatal error leaves the tree changed. The message an operator reads has to say so."""
 
@@ -324,10 +343,20 @@ def natural_key(name):
 
 # --- files ---------------------------------------------------------------------
 
+def is_skipped(name):
+    """True for a file the scanner writes that is known not to be a log."""
+    return not name.startswith(".") and name.lower().endswith(SKIPPED_SUFFIXES)
+
+
+def skipped_files(ingest_dir):
+    return sorted((name for name in os.listdir(ingest_dir) if is_skipped(name)
+                   and os.path.isfile(os.path.join(ingest_dir, name))), key=natural_key)
+
+
 def candidate_files(ingest_dir):
     names = []
     for name in os.listdir(ingest_dir):
-        if name in NON_CANDIDATES or name.startswith("."):
+        if name in NON_CANDIDATES or name.startswith(".") or is_skipped(name):
             continue
         if os.path.isfile(os.path.join(ingest_dir, name)):
             names.append(name)
@@ -737,13 +766,24 @@ def classify(row, fence, known, removed=frozenset(), flock=None):
     lon = parse_coord(row["CurrentLongitude"])
     if lat is None or lon is None or (lat == 0 and lon == 0):
         return "bad_coords", [], bssid, ()
-    if not fence.contains(lat=lat, lon=lon):
-        return "outside_area", [], bssid, ()
     matched_by = flock.match(row, bssid) if flock else None
-    targets = [dataset] + ([FLOCK] if matched_by else [])
+    if fence.contains(lat=lat, lon=lon):
+        targets = [dataset] + ([FLOCK] if matched_by else [])
+    else:
+        # The fence used to reject a nonsense fix as a side effect. Nothing bounds this
+        # branch, so a coordinate off the globe, or with one axis still at zero (half a
+        # fix), is refused here rather than plotted in the ocean.
+        if abs(lat) > 90 or abs(lon) > 180 or lat == 0 or lon == 0:
+            return "bad_coords", [], bssid, ()
+        # Bluetooth is mapped in Redlands only (R11.3): out here just a camera is kept.
+        targets = (([ELSEWHERE] if dataset == "networks" else [])
+                   + ([FLOCK_ELSEWHERE] if matched_by else []))
+        if not targets:
+            return "outside_area", [], bssid, ()
     entries = [(name, build_record(dataset, row, ssid, bssid, lat, lon,
-                                   matched_by if name == FLOCK else None))
-               for name in targets if bssid not in known[name]]
+                                   matched_by if name in (FLOCK, FLOCK_ELSEWHERE) else None))
+               for name in targets
+               if bssid not in known[name] and bssid not in known.get(HOME_OF.get(name), ())]
     if not entries:
         return "duplicate", [], bssid, targets
     return None, entries, bssid, targets
@@ -772,7 +812,8 @@ def check_data(db_paths, denylist_path):
 
 def run(ingest_dir, db_path, boundary_path, denylist_path=DEFAULT_DENYLIST,
         ble_db_path=DEFAULT_BLE_DB, flock_db_path=DEFAULT_FLOCK_DB,
-        flock_rules_path=DEFAULT_FLOCK_RULES, dry_run=False, now=None):
+        flock_rules_path=DEFAULT_FLOCK_RULES, elsewhere_db_path=DEFAULT_ELSEWHERE_DB,
+        flock_elsewhere_db_path=DEFAULT_FLOCK_ELSEWHERE_DB, dry_run=False, now=None):
     """Run the pipeline and return a summary dict.
 
     Raises FatalError before any change, except on one path: the databases are swapped
@@ -787,7 +828,8 @@ def run(ingest_dir, db_path, boundary_path, denylist_path=DEFAULT_DENYLIST,
         raise FatalError("cannot load boundary {}: {}".format(boundary_path, exc))
     if not os.path.isdir(ingest_dir):
         raise FatalError("ingest directory {} does not exist".format(ingest_dir))
-    db_paths = {"networks": db_path, "bluetooth": ble_db_path, FLOCK: flock_db_path}
+    db_paths = {"networks": db_path, "bluetooth": ble_db_path, FLOCK: flock_db_path,
+                ELSEWHERE: elsewhere_db_path, FLOCK_ELSEWHERE: flock_elsewhere_db_path}
     dbs, stored, removed = check_data(db_paths, denylist_path)
     flock_rules = load_flock_rules(flock_rules_path)
     known = {dataset: set(bssids) for dataset, bssids in stored.items()}
@@ -799,6 +841,7 @@ def run(ingest_dir, db_path, boundary_path, denylist_path=DEFAULT_DENYLIST,
     summary = {
         "files_processed": [],
         "unparseable": [],
+        "skipped": skipped_files(ingest_dir),
         "rows_read": 0,
         "dropped": {reason: 0 for reason, _ in REASONS},
         "duplicate_stored": 0,
@@ -856,7 +899,8 @@ def run(ingest_dir, db_path, boundary_path, denylist_path=DEFAULT_DENYLIST,
                 # other database — bluetooth.json, flock.json — happened to hold the
                 # same address, which is exactly backwards.
                 if reason == "duplicate" and any(
-                        bssid in stored[target] for target in targets):
+                        bssid in stored[target] or bssid in stored.get(HOME_OF.get(target), ())
+                        for target in targets):
                     summary["duplicate_stored"] += 1
                 # "we must not publish this address" — a verified opt-out, or an SSID
                 # we could not read well enough to rule one out. Both withhold every
@@ -889,6 +933,14 @@ def run(ingest_dir, db_path, boundary_path, denylist_path=DEFAULT_DENYLIST,
                 for dataset, record in entries:
                     known[dataset].add(bssid)
                     added[dataset].append(record)
+    # classify() keeps an address already on the Redlands map out of the elsewhere files, but
+    # it reads the batch in order: a network heard first out of town and then in Redlands got
+    # past it. The Redlands record wins whichever came first.
+    for dataset, home in HOME_OF.items():
+        kept = [r for r in added[dataset] if r["bssid"] not in known[home]]
+        if dataset == ELSEWHERE:  # a camera's row is counted once, by its network record
+            summary["dropped"]["duplicate"] += len(added[dataset]) - len(kept)
+        added[dataset] = kept
     # An opt-out anywhere in the batch wins over the same BSSID seen without the suffix
     # (in any file order): never publish it. Its kept row is recounted as an opt-out.
     # Counted by address, not by record: a Flock match is held in two databases, but
@@ -909,7 +961,7 @@ def run(ingest_dir, db_path, boundary_path, denylist_path=DEFAULT_DENYLIST,
 
     stamp = now or datetime.datetime.now(datetime.timezone.utc)
     # Write every database out before swapping any of them in. save_db is atomic per
-    # file but there are three files now, and writing them in sequence meant a failure
+    # file but there are several files, and writing them in sequence meant a failure
     # on the second left the first already replaced while the run still reported that
     # nothing had been written. Staging first moves the failure an operator actually
     # meets — a full disk, a read-only tree — to a point where nothing has changed.
@@ -927,7 +979,7 @@ def run(ingest_dir, db_path, boundary_path, denylist_path=DEFAULT_DENYLIST,
                 staged.append(stage_db(path, db, key))
             except OSError as exc:
                 raise FatalError("cannot write database {}: {}".format(path, exc))
-        # Three renames still are not one atomic step. If a later one fails, report
+        # Several renames still are not one atomic step. If a later one fails, report
         # which databases did change instead of claiming that none did.
         for pending in staged:
             try:
@@ -968,8 +1020,9 @@ def format_summary(summary):
             out.append("    {:<15}{}".format("in database:", stored))
             out.append("    {:<15}{}".format("in this batch:", summary["dropped"][reason] - stored))
     out.append(line("rows added:", summary["added"]))
-    for dataset in ("networks", "bluetooth", FLOCK):
-        out.append(reason_line(dataset + ":", summary["added_by_dataset"][dataset]))
+    for dataset in RECORD_KEY:
+        out.append(reason_line(dataset.replace("_", " ") + ":",
+                               summary["added_by_dataset"][dataset]))
     if not summary["flock_rules"]:
         out.append("  (no flock rules configured: data/flock-rules.json is empty)")
     if summary["opted_out_but_published"]:
@@ -992,6 +1045,11 @@ def format_summary(summary):
         out.append("processed but could not delete {} file(s):".format(len(summary["not_deleted"])))
         for name, why in summary["not_deleted"]:
             out.append("  {}: {}".format(name, why))
+    if summary["skipped"]:
+        out.append("")
+        out.append("skipped {} GPX file(s) (waypoints, not a log; left in place):".format(
+            len(summary["skipped"])))
+        out.extend("  " + name for name in summary["skipped"])
     if summary["unparseable"]:
         out.append("")
         out.append("could not parse {} file(s) (left in place):".format(len(summary["unparseable"])))
@@ -1008,6 +1066,10 @@ def main(argv=None):
                         help="Bluetooth database (default: data/bluetooth.json)")
     parser.add_argument("--flock-db", default=DEFAULT_FLOCK_DB,
                         help="Flock camera database (default: data/flock.json)")
+    parser.add_argument("--elsewhere-db", default=DEFAULT_ELSEWHERE_DB,
+                        help="WiFi networks outside Redlands (default: data/elsewhere.json)")
+    parser.add_argument("--flock-elsewhere-db", default=DEFAULT_FLOCK_ELSEWHERE_DB,
+                        help="Flock cameras outside Redlands (default: data/flock-elsewhere.json)")
     parser.add_argument("--flock-rules", default=DEFAULT_FLOCK_RULES,
                         help="what marks a row as a Flock camera (default: data/flock-rules.json)")
     parser.add_argument("--boundary", default=DEFAULT_BOUNDARY)
@@ -1018,7 +1080,8 @@ def main(argv=None):
     parser.add_argument("--check", action="store_true",
                         help="only validate the databases and the denylist, then exit")
     args = parser.parse_args(argv)
-    db_paths = {"networks": args.db, "bluetooth": args.ble_db, FLOCK: args.flock_db}
+    db_paths = {"networks": args.db, "bluetooth": args.ble_db, FLOCK: args.flock_db,
+                ELSEWHERE: args.elsewhere_db, FLOCK_ELSEWHERE: args.flock_elsewhere_db}
     if args.check:
         try:
             check_data(db_paths, args.denylist)
@@ -1032,6 +1095,8 @@ def main(argv=None):
         summary = run(args.ingest_dir, args.db, args.boundary,
                       denylist_path=args.denylist, ble_db_path=args.ble_db,
                       flock_db_path=args.flock_db, flock_rules_path=args.flock_rules,
+                      elsewhere_db_path=args.elsewhere_db,
+                      flock_elsewhere_db_path=args.flock_elsewhere_db,
                       dry_run=args.dry_run)
     except FatalError as exc:
         print("error: {}".format(exc))

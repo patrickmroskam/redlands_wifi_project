@@ -19,7 +19,9 @@ HEADER = (
     "MAC,SSID,AuthMode,FirstSeen,Channel,RSSI,CurrentLatitude,CurrentLongitude,"
     "AltitudeMeters,AccuracyMeters,Type\n"
 )
-OUT_OF_TOWN_ROW = "AA:BB:CC:00:00:09,LA Net,[WPA2_PSK],2025-3-21 23:8:20,6,-70,34.0522,-118.2437,90.00,3.25,WIFI\n"
+# Out of area AND Bluetooth, so nothing publishes it: WiFi out here goes to elsewhere.json (R11).
+OUT_OF_TOWN_ROW = "C1:BB:CC:00:00:09,,[BLE],2025-3-21 23:8:20,0,-70,34.0522,-118.2437,90.00,3.25,BLE\n"
+AWAY_WIFI_ROW = "AA:BB:CC:00:00:09,LA Net,[WPA2_PSK],2025-3-21 23:8:20,6,-70,34.0522,-118.2437,90.00,3.25,WIFI\n"
 
 HAVE_TOOLS = all(shutil.which(t) for t in ("git", "bash", "jq"))
 
@@ -46,10 +48,11 @@ class PublishCase(unittest.TestCase):
         self.write(os.path.join("data", "networks.json"), json.dumps(
             {"updated_at": "2026-09-16T00:00:00Z", "count": 0, "networks": []}) + "\n")
         # The real repo commits the Bluetooth and Flock databases too, so the publish
-        # script must stage all three.
-        for name in ("bluetooth.json", "flock.json"):
+        # script must stage every one of them, the out-of-area pair (R11) included.
+        for name, key in (("bluetooth.json", "devices"), ("flock.json", "devices"),
+                          ("elsewhere.json", "networks"), ("flock-elsewhere.json", "devices")):
             self.write(os.path.join("data", name), json.dumps(
-                {"updated_at": None, "count": 0, "devices": []}) + "\n")
+                {"updated_at": None, "count": 0, key: []}) + "\n")
         self.commit_all("seed")
         git(self.work, "remote", "add", "origin", self.remote)
         git(self.work, "push", "--quiet", "origin", "main")
@@ -148,7 +151,7 @@ class Publishes(PublishCase):
         head = self.remote_head()
         self.assertEqual(git(self.work, "rev-parse", "HEAD"), head)
         self.assertIn("pushed_sha=" + head, self.read(self.output))
-        self.assertIn("rows added:        2", self.read(self.summary))
+        self.assertIn("  networks:        2", self.read(self.summary))
         author = git(self.remote, "log", "-1", "--format=%an", "main")
         self.assertEqual(author, "github-actions[bot]")
 
@@ -175,7 +178,8 @@ class Publishes(PublishCase):
     def test_a_run_that_finds_nothing_leaves_every_database_untouched(self):
         self.add_log("far.log", HEADER + OUT_OF_TOWN_ROW)
         before = {name: self.remote_file("data/" + name)
-                  for name in ("networks.json", "bluetooth.json", "flock.json")}
+                  for name in ("networks.json", "bluetooth.json", "flock.json",
+                               "elsewhere.json", "flock-elsewhere.json")}
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for name, text in before.items():
@@ -188,8 +192,21 @@ class Publishes(PublishCase):
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         changed = git(self.remote, "show", "--name-only", "--format=", "main").splitlines()
-        self.assertEqual(sorted(changed), ["data/networks.json", "ingest/wardrive_1.log"])
+        self.assertEqual(sorted(changed), ["data/elsewhere.json", "data/networks.json",
+                                           "ingest/wardrive_1.log"])
         self.assertIn("stray.txt", git(self.work, "status", "--porcelain"))
+
+    def test_a_log_from_out_of_town_publishes_only_the_elsewhere_database(self):
+        # Without this the job would write elsewhere.json, never stage it, and delete the log.
+        self.add_log("far.log", HEADER + AWAY_WIFI_ROW)
+        before = self.remote_file("data/networks.json")
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.remote_file("data/elsewhere.json"))["count"], 1)
+        self.assertEqual(self.remote_file("data/networks.json"), before)
+        self.assertIn("outside Redlands: +1 networks",
+                      git(self.remote, "log", "-1", "--format=%b", "main"))
+        self.assertEqual(self.remote_ls("ingest"), ["ingest/README.md"])
 
     def test_file_with_only_dropped_rows_is_still_deleted_in_a_commit(self):
         self.add_log("far.log", HEADER + OUT_OF_TOWN_ROW)

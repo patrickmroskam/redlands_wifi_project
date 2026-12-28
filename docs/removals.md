@@ -17,8 +17,8 @@ the network must not add it back. That is what `data/removed.json` is for.
    Any spelling of the BSSID works (`AA:BB:…`, `aa-bb-…`, `aabb.ccdd.eeff`,
    `aabbccddeeff`). List every radio the request covers: a mesh or dual-band router
    has one BSSID per radio.
-   The script deletes every matching record from **all three** published databases —
-   `data/networks.json`, `data/bluetooth.json` and `data/flock.json` — fixes each
+   The script deletes every matching record from **every** published database —
+   `networks`, `bluetooth`, `flock`, `elsewhere` and `flock-elsewhere` in `data/` — fixes each
    `count`, and adds each canonical BSSID, today's UTC date and the issue number to
    `data/removed.json`. It works even if the network isn't on the map yet. Deleting
    from only one of them would leave the device published on another map *and* stop
@@ -26,7 +26,7 @@ the network must not add it back. That is what `data/removed.json` is for.
 3. Commit **every** file the script changed in one commit and open a PR. It prints a
    line per database, so commit the ones whose count is non-zero along with
    `data/removed.json`. CI checks that the denylist is valid and that no listed BSSID
-   is still in any of the three databases.
+   is still in any of the databases.
 4. If an ingest run happens between your branch and the merge, the ingest refuses to
    push a commit that would republish a listed network (it re-checks after its
    rebase). If the ingest still stops with "still contains … removed network(s)",

@@ -2,8 +2,8 @@
 
 Map WiFi networks in Redlands, CA — https://redlandswifiproject.com/
 
-- `index.html`, `bluetooth.html`, `flock.html`, `privacy.html`, `assets/` — the site
-  (static, no build step). All three maps share `assets/map.js`; each page configures it
+- `index.html`, `elsewhere.html`, `bluetooth.html`, `flock.html`, `privacy.html`, `assets/` — the site
+  (static, no build step). All four maps share `assets/map.js`; each page configures it
   with a `window.RWPMapConfig` before loading it.
 - `data/networks.json`, `data/bluetooth.json`, `data/flock.json` — the databases the maps
   read. See [`data/README.md`](data/README.md).
@@ -28,15 +28,16 @@ rows and routes each one by its `Type` column:
 
 | Type | Goes to | Notes |
 |---|---|---|
-| `WIFI` | `data/networks.json` | the main map |
+| `WIFI` | `data/networks.json` | the main map; heard outside Redlands, `data/elsewhere.json` instead |
 | `BLE` | `data/bluetooth.json` | only addresses that stay the same over time (see below) |
 | anything else | dropped | GSM/LTE rows carry a tower id, not a MAC |
 
 A row matching a rule in `data/flock-rules.json` is *also* written to
-`data/flock.json`, so adding a rule never changes what the main map shows.
+`data/flock.json` (outside Redlands, `data/flock-elsewhere.json`), so adding a rule never
+removes anything from a WiFi map. The home page and `elsewhere.html` draw the cameras on top.
 
 Every database gets the same filters: a row is dropped if it is malformed, has missing
-or 0,0 coordinates, falls outside ZIP 92373/92374, has an SSID ending in `_nomap` /
+or 0,0 coordinates, is Bluetooth from outside ZIP 92373/92374, has an SSID ending in `_nomap` /
 `_optout`, is on the removal denylist, or has a BSSID already in that database (or
 earlier in the same batch). Then it deletes the files it processed and prints a summary
 with a count for each drop reason.
@@ -54,7 +55,8 @@ with a count for each drop reason.
   holds SSID substrings and MAC prefixes; nothing matches until one is added, and every
   published record records which rule matched it. No rule has been confirmed against a
   real camera, and a guessed one would mark a resident's access point as surveillance.
-- A file that is not a WiGLE CSV log is left in place and named in the output, and
+- A `.gpx` file (the scanner's waypoints) is skipped and left in place; it does not fail the run.
+- Any other file that is not a WiGLE CSV log is left in place and named in the output, and
   the script exits `1` after processing the others. It also exits `1` if a processed
   file could not be deleted.
 - Rows are split one line at a time on commas, since Marauder logs are not CSV-quoted.

@@ -14,7 +14,11 @@
   var BOUNDARY_URL = 'data/redlands-boundary.geojson';
   // Used only if the boundary file fails to load: bbox of ZCTA 92373 + 92374.
   var FALLBACK_BOUNDS = [[33.93438, -117.24996], [34.09923, -117.03414]];
-  var COLORS = CONFIG.colors || { encrypted: '#33ff66', open: '#ffb000' };
+  // R11: the map of everywhere else has no boundary to draw and no fence to stay inside.
+  var FENCED = CONFIG.fenced !== false;
+  var EMPTY_VIEW = { center: [34.0556, -117.1825], zoom: 9 };
+  var CAMERA_COLOR = '#ff3355';
+  var COLORS = CONFIG.colors || { encrypted: '#33ff66', open: '#ffb000', camera: CAMERA_COLOR };
   // Keep auto-panned popups clear of the zoom control (top left); Leaflet's default elsewhere.
   var POPUP_OPTIONS = { autoPanPaddingTopLeft: [50, 10], autoPanPaddingBottomRight: [5, 5] };
   // Extra room on every side of the popup when the fence is loosened for it. Must cover the largest
@@ -48,6 +52,11 @@
   var kindClassifier = window.RWPStats && window.RWPStats.kindOf;
   var kindFilterOn = !!(filtersEl && KINDS && kindClassifier);
 
+  // The one-of-four filter in the panel above the map (R12): everything, encrypted, open, or Flock cameras.
+  // Only the WiFi maps carry its container, and only they overlay the cameras.
+  var typesEl = document.getElementById('type-filters');
+  var CAMERAS_URL = typesEl ? (CONFIG.camerasUrl || 'data/flock.json') : null;
+
   function showError(message) {
     var line = document.createElement('p');
     line.style.margin = '0';
@@ -78,7 +87,22 @@
       ['First seen', net.first_seen]
     ];
   }
-  var popupRows = CONFIG.popupRows || defaultPopupRows;
+
+  function cameraPopupRows(camera) {
+    // A camera keeps the shape of the row it was heard on (R9.3): a WiFi camera has an
+    // ssid, a Bluetooth one has only an advertised name and no auth or channel.
+    var ble = !('ssid' in camera) && typeof camera.name === 'string';
+    var label = ble ? camera.name : camera.ssid;
+    label = typeof label === 'string' && label.trim() !== '' ? label : (ble ? 'unnamed' : 'hidden');
+    return [
+      [ble ? 'Name' : 'SSID', label, 'ssid'],
+      [ble ? 'Address' : 'BSSID', camera.bssid],
+      // Which rule in data/flock-rules.json put this marker here, so the claim is auditable.
+      ['Matched by', camera.matched_by],
+      ['First seen', camera.first_seen]
+    ];
+  }
+  var popupRows = CONFIG.popupRows === 'camera' ? cameraPopupRows : (CONFIG.popupRows || defaultPopupRows);
 
   // One colour per record. The WiFi map splits on encryption; other maps are single-colour.
   function defaultKindOf(net) {
@@ -86,11 +110,10 @@
   }
   var kindOf = CONFIG.kindOf || defaultKindOf;
 
-  function popupFor(net) {
+  function popupFor(net, rowsFor) {
     var dl = document.createElement('dl');
     dl.className = 'net-popup';
-    var rows = popupRows(net);
-    rows.forEach(function (row) {
+    rowsFor(net).forEach(function (row) {
       var dt = document.createElement('dt');
       dt.textContent = row[0];
       var dd = document.createElement('dd');
@@ -136,6 +159,7 @@
   var map = L.map('map', {
     zoomControl: true,
     maxBoundsViscosity: 1.0,
+    minZoom: FENCED ? undefined : 2,
     worldCopyJump: false
   });
 
@@ -150,6 +174,7 @@
   // stays SVG. Padding keeps nearby markers drawn while dragging; more would risk mobile canvas limits.
   var markerRenderer = L.canvas({ padding: 0.3 });
   var MARKER_RADIUS = 5;
+  var CAMERA_RADIUS = 7;
   // How far from a marker's centre a click still picks it, in CSS pixels: the drawn circle, plus
   // some slop for fingers.
   var COARSE_POINTER = !!(window.matchMedia && window.matchMedia('(any-pointer: coarse)').matches);
@@ -270,29 +295,97 @@
   // list. With every kind on — the default — the two are identical, order included.
   var allMarkers = [];
   var hiddenKinds = {};
-  var kindLayers = {};
+  // One layer per combination the two filters can tell apart ("vehicle|open"), so applying a
+  // filter is a handful of layer adds and removes rather than a pass over every marker.
+  var layers = {};
+  var shownType = 'all';
+
+  // Both filters apply at once: a network shows when its type is selected AND its kind is on.
+  // Kinds describe networks, so they never hide a camera.
+  function isShown(options) {
+    if (shownType !== 'all' && options.kind !== shownType) return false;
+    return options.isCamera || !hiddenKinds[options.networkKind];
+  }
+
+  function layerFor(options) {
+    var key = (options.isCamera ? 'camera' : options.networkKind) + '|' + options.kind;
+    if (!layers[key]) layers[key] = { options: options, group: L.layerGroup() };
+    return layers[key].group;
+  }
 
   function refreshVisibleMarkers() {
-    window.__rwp.markers = kindFilterOn
-      ? allMarkers.filter(function (m) { return !hiddenKinds[m.options.networkKind]; })
-      : allMarkers;
+    window.__rwp.markers = allMarkers.filter(function (m) { return isShown(m.options); });
     // The projection cache is keyed on that list; a toggle can change it without changing its
     // length (one kind off, another on), so drop the cache outright rather than letting it guess.
     projected = { zoom: null, points: [] };
   }
 
-  function setKindVisible(id, visible) {
-    var layer = kindLayers[id];
-    if (!layer) return;
-    hiddenKinds[id] = !visible;
-    if (visible) {
-      if (!map.hasLayer(layer)) layer.addTo(map);
-    } else {
-      // Removing a marker's layer does not close a popup already open on it.
-      if (openPopupSource && openPopupSource.options.networkKind === id) map.closePopup();
-      if (map.hasLayer(layer)) map.removeLayer(layer);
-    }
+  function applyFilters() {
+    // Removing a marker's layer does not close a popup already open on it.
+    if (openPopupSource && !isShown(openPopupSource.options)) map.closePopup();
+    var cameraLayers = [];
+    Object.keys(layers).forEach(function (key) {
+      var layer = layers[key];
+      var on = map.hasLayer(layer.group);
+      if (isShown(layer.options)) {
+        if (!on) layer.group.addTo(map);
+        if (layer.options.isCamera) cameraLayers.push(layer.group);
+      } else if (on) {
+        map.removeLayer(layer.group);
+      }
+    });
+    // The canvas draws in the order layers were added, so a layer switched back on would cover
+    // the cameras: they are few and red, and must stay on top.
+    cameraLayers.forEach(function (group) {
+      group.eachLayer(function (marker) { marker.bringToFront(); });
+    });
     refreshVisibleMarkers();
+  }
+
+  function setKindVisible(id, visible) {
+    hiddenKinds[id] = !visible;
+    applyFilters();
+  }
+
+  // The type filter (R12): one radio per choice, with how many markers each kind has.
+  function buildTypeFilters(counts) {
+    [
+      { id: 'all', label: 'All' }, // no count: the stats line above already gives the totals
+      { id: 'encrypted', label: 'Encrypted', count: counts.encrypted },
+      { id: 'open', label: 'Open', count: counts.open },
+      { id: 'camera', label: 'Flock cameras', count: counts.camera }
+    ].forEach(function (type) {
+      var item = document.createElement('label');
+      item.className = 'filter-item';
+      var radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = 'marker-type';
+      radio.value = type.id;
+      radio.id = 'type-' + type.id;
+      radio.checked = type.id === 'all';
+      // A reload may restore an earlier choice in the control but not on the map.
+      radio.autocomplete = 'off';
+      radio.addEventListener('change', function () {
+        if (!radio.checked) return;
+        shownType = type.id;
+        applyFilters();
+      });
+      item.appendChild(radio);
+      if (type.id !== 'all') {
+        var swatch = document.createElement('span');
+        swatch.className = 'swatch swatch-' + (type.id === 'camera' ? 'flock' : type.id);
+        swatch.setAttribute('aria-hidden', 'true');
+        item.appendChild(swatch);
+      }
+      var text = document.createElement('span');
+      text.className = 'filter-label';
+      text.textContent = type.label + (type.id === 'all' ? '' : ' (' + type.count.toLocaleString('en-US') + ')');
+      item.appendChild(text);
+      typesEl.appendChild(item);
+    });
+    typesEl.hidden = false;
+    var legendEl = document.getElementById('legend');
+    if (legendEl) legendEl.hidden = true;
   }
 
   // One checkbox per kind, all checked (R10.3). Built here rather than in index.html so the
@@ -366,7 +459,10 @@
     L.DomUtil.removeClass(map.getContainer(), 'over-marker');
   });
 
-  var boundaryReady = fetchJson(BOUNDARY_URL).then(function (geo) {
+  // Without a fence the view waits for the data, but the map needs one before markers are added.
+  if (!FENCED) map.setView(EMPTY_VIEW.center, EMPTY_VIEW.zoom);
+
+  var boundaryReady = !FENCED ? Promise.resolve() : fetchJson(BOUNDARY_URL).then(function (geo) {
     var layer = L.geoJSON(geo, {
       interactive: false,
       style: { color: '#33ff66', weight: 2, opacity: 0.8, fill: false, dashArray: '6 4', className: 'boundary' }
@@ -377,64 +473,88 @@
     showError('Could not load the Redlands boundary (' + err.message + ').');
   });
 
+  // The cameras are an overlay: failing to load them must not take the network map down too.
+  var camerasReady = !CAMERAS_URL ? Promise.resolve([]) : fetchJson(CAMERAS_URL).then(function (db) {
+    if (!db || !Array.isArray(db.devices)) throw new Error('database is not in the expected format');
+    return db.devices;
+  }).catch(function (err) {
+    showError('Could not load the Flock cameras (' + err.message + ').');
+    return [];
+  });
+
   boundaryReady.then(function () {
-    return fetchJson(DB_URL);
-  }).then(function (db) {
+    return Promise.all([fetchJson(DB_URL), camerasReady]);
+  }).then(function (loaded) {
+    var db = loaded[0];
+    var cameras = loaded[1];
     var records = db && db[RECORDS_KEY];
     if (!records || !Array.isArray(records)) throw new Error('database is not in the expected format');
     var plotted = 0;
     var skipped = 0;
     var duplicates = 0;
     var seen = Object.create(null);
-    // One layer group per kind where the filter runs, so a toggle is a single add/remove; one
-    // group for everything where it does not (the Bluetooth and Flock maps).
-    var markers = kindFilterOn ? null : L.layerGroup();
-    if (kindFilterOn) KINDS.forEach(function (k) { kindLayers[k.id] = L.layerGroup(); });
+    var counts = { encrypted: 0, open: 0, camera: 0 };
     var plottedNets = [];
-    records.forEach(function (net) {
+
+    // Plot one record, or return false when it has no usable place on the map.
+    function plot(net, isCamera) {
       var lat = toCoord(net && net.lat);
       var lon = toCoord(net && net.lon);
       if (!isFinite(lat) || !isFinite(lon) || (lat === 0 && lon === 0)) {
         skipped += 1;
-        return;
+        return false;
       }
       // Defense in depth: the pipeline never stores a BSSID twice, but one marker per network regardless.
+      // A camera heard over WiFi is in both databases on purpose, so the two are checked apart.
       var key = bssidKey(net.bssid);
       if (key) {
+        if (isCamera) key = 'camera ' + key;
         if (seen[key]) {
           duplicates += 1;
-          return;
+          return false;
         }
         seen[key] = true;
       }
-      var kind = kindOf(net);
-      var netKind = kindFilterOn ? kindClassifier(net) : null;
+      var kind = isCamera ? 'camera' : kindOf(net);
+      var netKind = kindFilterOn && !isCamera ? kindClassifier(net) : null;
       // The popup is built only when it opens; 18k detached popup trees would cost memory at load.
       var marker = L.circleMarker([lat, lon], {
         renderer: markerRenderer,
         interactive: false,
         kind: kind,
         networkKind: netKind,
-        radius: MARKER_RADIUS,
+        isCamera: isCamera,
+        radius: isCamera ? CAMERA_RADIUS : MARKER_RADIUS,
         weight: 1,
         color: '#000',
         fillColor: COLORS[kind],
         fillOpacity: 0.9
-      }).bindPopup(function () { return popupFor(net); }, POPUP_OPTIONS)
-        .addTo(kindFilterOn ? kindLayers[netKind] : markers);
+      }).bindPopup(function () { return popupFor(net, isCamera ? cameraPopupRows : popupRows); }, POPUP_OPTIONS);
+      marker.addTo(layerFor(marker.options));
       allMarkers.push(marker);
+      counts[kind] += 1;
+      return true;
+    }
+
+    records.forEach(function (net) {
+      if (!plot(net, false)) return;
       plottedNets.push(net);
       plotted += 1;
     });
-    if (kindFilterOn) {
-      KINDS.forEach(function (k) { kindLayers[k.id].addTo(map); });
-      if (plotted > 0) buildKindFilters();
-    } else {
-      markers.addTo(map);
+    // After the networks, so a camera is drawn over them and wins a click on a shared spot.
+    cameras.forEach(function (camera) { plot(camera, true); });
+
+    if (kindFilterOn && plotted > 0) buildKindFilters();
+    if (typesEl && allMarkers.length > 0) buildTypeFilters(counts);
+    applyFilters();
+    if (!FENCED && allMarkers.length > 0) {
+      map.fitBounds(L.latLngBounds(allMarkers.map(function (m) { return m.getLatLng(); })).pad(0.05),
+        { maxZoom: 16, animate: false });
     }
-    refreshVisibleMarkers();
     statsEl.textContent = '> ' + plotted.toLocaleString('en-US') + ' ' + NOUN + (plotted === 1 ? '' : 's') +
-      ' mapped · last updated ' + formatUpdated(db.updated_at);
+      ' mapped' + (counts.camera > 0 && typesEl
+        ? ' · ' + counts.camera.toLocaleString('en-US') + ' Flock camera' + (counts.camera === 1 ? '' : 's') : '') +
+      ' · last updated ' + formatUpdated(db.updated_at);
     // The breakdown counts exactly the networks on the map (#12). A bug there must not blank the map.
     try {
       if (window.RWPStats) window.RWPStats.render(plottedNets);
